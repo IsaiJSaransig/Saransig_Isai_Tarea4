@@ -1,86 +1,153 @@
-# S3 - Tarea: Imagen de contenedor y despliegue controlado
+# S4 - Tarea: Entrega continua con controles y evidencia operativa
 
 ## 1. Descripción del proyecto
 
-Comercial Andina requiere establecer diferentes límites de pedidos para sus entornos de desarrollo y pruebas, sin necesidad de construir una imagen Docker independiente para cada entorno.
+Comercial Andina requiere implementar mecanismos de control operativo sobre una imagen Docker previamente publicada, con el objetivo de verificar su funcionamiento, medir su rendimiento y detectar configuraciones incorrectas sin necesidad de construir una imagen nueva para cada escenario.
 
-Para cumplir este requerimiento, se implementó la variable de entorno `LIMITE_PEDIDOS`, que permite configurar el límite de pedidos. Cuando no se proporciona esta variable, la aplicación utiliza un valor predeterminado según la versión ejecutada.
+Para cumplir este requerimiento, se desarrolló un script de control operativo en Python y se integró su ejecución mediante GitHub Actions.
 
-Adicionalmente, se implementó un mecanismo de recuperación que permite utilizar versiones anteriores de las imágenes publicadas en GitHub Container Registry (GHCR).
+Las pruebas utilizan la misma imagen Docker, identificada mediante su digest, y modifican únicamente la variable de entorno `LIMITE_PEDIDOS`.
 
-## 2. Versiones de la aplicación
+Adicionalmente, se realizó un análisis de vulnerabilidades de la imagen mediante Trivy para identificar posibles riesgos y establecer acciones de mitigación.
 
-Se generaron dos versiones de la aplicación:
+## 2. Imagen Docker utilizada
 
-| Versión | Límite predeterminado |
-| :---: | :---: |
-| 1.0 | 10 pedidos |
-| 2.0 | 20 pedidos |
+Para las pruebas se utilizó la imagen 2.0 publicada previamente en GitHub Container Registry (GHCR).
 
-### Endpoint implementado
+**Imagen utilizada:**
 
-| Método | Ruta | Descripción |
+```text
+ghcr.io/isaijsaransig/saransig_isai_tarea3:2.0
+```
+
+**Imagen fijada por digest:**
+
+```text
+ghcr.io/isaijsaransig/saransig_isai_tarea3@sha256:29ba121e795a332204422f03bed8c42f666ebacaa9974aa81d43dec14ae16b9c
+```
+
+El uso del digest garantiza que los tres escenarios se ejecuten sobre exactamente la misma imagen, evitando diferencias derivadas de nuevas publicaciones o modificaciones de la imagen.
+
+## 3. Análisis de vulnerabilidades con Trivy
+
+Se utilizó Trivy para analizar la imagen Docker y detectar vulnerabilidades en el sistema operativo y las dependencias de Python.
+
+### 3.1. Resultados del análisis
+
+El análisis identificó un total de 208 hallazgos:
+
+| Severidad | Cantidad |
+| :---: | ---: |
+| CRITICAL | 0 |
+| HIGH | 51 |
+| MEDIUM | 77 |
+| LOW | 69 |
+| UNKNOWN | 11 |
+| **Total** | **208** |
+
+### 3.2. Vulnerabilidad identificada
+
+Se seleccionó como hallazgo de referencia la vulnerabilidad `CVE-2025-8869`, relacionada con el paquete `pip`.
+
+| Campo | Detalle |
+| :--- | :--- |
+| Paquete | pip |
+| CVE | CVE-2025-8869 |
+| Severidad | MEDIUM |
+| Versión instalada | 25.0.1 |
+| Versión corregida | 25.3 |
+| Descripción | Falta de validaciones al extraer enlaces simbólicos. |
+
+### 3.3. Acción recomendada
+
+Actualizar `pip` a la versión 25.3 o una versión posterior compatible durante una futura construcción de la imagen.
+
+Posteriormente, ejecutar nuevamente Trivy para verificar que la vulnerabilidad identificada haya sido corregida y comprobar si existen nuevos hallazgos.
+
+El análisis se realizó sobre la imagen existente, sin modificarla ni reconstruirla para las pruebas de control operativo.
+
+## 4. Implementación del control operativo
+
+Se desarrolló el archivo `scripts/control_operativo.py`, encargado de realizar solicitudes HTTP a los endpoints de la aplicación y evaluar los resultados obtenidos.
+
+### 4.1. Endpoints evaluados
+
+| Método | Ruta | Validación |
 | :---: | :--- | :--- |
-| GET | `/pedidos/limite` | Devuelve el límite de pedidos configurado mediante `LIMITE_PEDIDOS` o el valor predeterminado de la versión. |
+| GET | `/salud` | Debe responder con HTTP 200. |
+| GET | `/pedidos/limite` | Debe responder con HTTP 200 y devolver un límite de 5 pedidos. |
 
-La variable de entorno tiene prioridad sobre el valor predeterminado de cada versión.
+### 4.2. Criterios de aceptación
 
-## 3. Publicación de imágenes en GHCR
+Para cada escenario se ejecutan 20 solicitudes por endpoint, obteniendo un total de 40 solicitudes.
 
-Las imágenes Docker fueron construidas, verificadas y publicadas mediante GitHub Actions en GitHub Container Registry (GHCR).
+| Indicador | Criterio |
+| :--- | :--- |
+| Solicitudes | 20 por endpoint. |
+| Tasa de errores | Menor o igual al 1 %. |
+| Latencia p90 | Menor o igual a 500 ms. |
+| Validación HTTP | Las respuestas deben ser HTTP 200. |
+| Validación funcional | `/pedidos/limite` debe devolver el valor esperado de 5. |
 
-`https://github.com/IsaiJSaransig/Saransig_Isai_Tarea3/actions/runs/50383329126`
+Se considera un error tanto una respuesta HTTP incorrecta como un resultado funcional diferente del esperado.
 
-### Imágenes publicadas
+El script calcula la tasa global de errores y el percentil 90 (p90) utilizando las mediciones individuales de ambos endpoints.
 
-| Versión | Imagen | Digest |
-| :---: | :--- | :--- |
-| 1.0 | `ghcr.io/isaijsaransig/saransig_isai_tarea3:1.0` | `ghcr.io/isaijsaransig/saransig_isai_tarea3@sha256:81178308d52d52c4b821d9bb8691f60331edabda41ad0345e50f96a44af01e29` |
-| 2.0 | `ghcr.io/isaijsaransig/saransig_isai_tarea3:2.0` | `ghcr.io/isaijsaransig/saransig_isai_tarea3@sha256:9cb5f943b7ab718cc2302f44bfe59ab86ef1991a4b300d61413bf35ed17c1ae6` |
+Si se incumple algún criterio, el script finaliza con código de salida `1`, provocando que el job de GitHub Actions sea marcado como fallido.
 
+## 5. Automatización mediante GitHub Actions
 
-## 4. Ejecución de contenedores
+Se incorporó el job `control_operativo` al workflow de GitHub Actions.
 
-Se ejecutaron simultáneamente dos contenedores utilizando las imágenes publicadas en GHCR, asignando puertos diferentes para cada entorno.
+Este job permite seleccionar manualmente el escenario de ejecución mediante el parámetro `escenario_operativo`.
 
-### Configuración inicial
+### 5.1. Configuración de escenarios
 
-| Entorno | Versión | Variable `LIMITE_PEDIDOS` | Resultado esperado |
-| :---: | :---: | :---: | :---: |
-| Desarrollo (dev) | 2.0 | 5 | 5 pedidos |
-| Pruebas (test) | 2.0 | No configurada | 20 pedidos |
+Los escenarios se diferencian únicamente por el valor asignado a la variable de entorno `LIMITE_PEDIDOS`.
 
-En el entorno de desarrollo se configuró explícitamente el límite de 5 pedidos, mientras que en pruebas se utilizó el valor predeterminado de la versión 2.0.
+| Escenario | `LIMITE_PEDIDOS` | Valor esperado | Resultado esperado |
+| :--- | :---: | :---: | :---: |
+| Inicial | 5 | 5 | APROBADO |
+| Problemático | 20 | 5 | FALLIDO |
+| Recuperado | 5 | 5 | APROBADO |
 
-### Verificación inicial
+En los tres escenarios se utiliza la misma imagen Docker fijada por digest.
 
-Se realizaron solicitudes HTTP al endpoint `/pedidos/limite` para comprobar los valores devueltos por cada contenedor.
+El valor esperado se mantiene en 5 pedidos. Por lo tanto, el escenario problemático permite comprobar que el control detecta una configuración incorrecta.
 
-| Entorno | Endpoint | Resultado |
-| :---: | :--- | :---: |
-| dev | `/pedidos/limite` | 5 pedidos |
-| test | `/pedidos/limite` | 20 pedidos |
+### 5.2. Ejecuciones de GitHub Actions
 
-## 5. Recuperación de versión (Rollback)
+Se realizaron tres ejecuciones independientes del workflow para comprobar el comportamiento del control operativo.
 
-Se realizó una recuperación de versión únicamente en el entorno de pruebas (test), reemplazando la imagen 2.0 por la imagen 1.0, previamente publicada en GHCR.
+| Escenario | Configuración | Resultado de ejecución | Enlace |
+| :--- | :--- | :---: | :--- |
+| Inicial | `LIMITE_PEDIDOS=5` | APROBADO | https://github.com/IsaiJSaransig/Saransig_Isai_Tarea4/actions/runs/50541851406 |
+| Problemático | `LIMITE_PEDIDOS=20` | FALLIDO | https://github.com/IsaiJSaransig/Saransig_Isai_Tarea4/actions/runs/50542254361 |
+| Recuperado | `LIMITE_PEDIDOS=5` | APROBADO | https://github.com/IsaiJSaransig/Saransig_Isai_Tarea4/actions/runs/50542407944 |
 
-El entorno de desarrollo permaneció ejecutándose con la versión 2.0 y conservó su configuración original.
+El escenario problemático finalizó como fallido debido a que el endpoint `/pedidos/limite` devolvió un valor diferente del esperado. Esto demuestra que el control operativo identifica errores funcionales e impide que una ejecución incorrecta sea considerada exitosa.
 
-**La recuperación no requirió reconstruir la imagen ni modificar el entorno de desarrollo.**
+Los escenarios inicial y recuperado finalizaron correctamente al cumplir las validaciones establecidas.
 
-### Resultados antes y después de la recuperación
+## 6. Resultados del control operativo
 
-| Escenario | Entorno | Versión | Configuración | Resultado |
-| :--- | :---: | :---: | :--- | :---: |
-| Inicial | dev | 2.0 | 5 pedidos | 5 pedidos |
-| Inicial | test | 2.0 | Predeterminado | 20 pedidos |
-| Recuperación | dev | 2.0 | 5 pedidos | 5 pedidos |
-| Recuperación | test | 1.0 | Predeterminado | 10 pedidos |
+Los resultados obtenidos permiten comprobar el comportamiento de la aplicación ante diferentes configuraciones de la variable de entorno.
 
-### Verificación después de la recuperación
+| Indicador | Inicial | Problemático | Recuperado |
+| :--- | :---: | :---: | :---: |
+| Solicitudes totales | 40 | 40 | 40 |
+| Errores funcionales | 0 | 20 | 0 |
+| Tasa de errores | 0 % | 50 % | 0 % |
+| Latencia p90 global | 0.68 ms | 0.74 ms | 0.76 ms |
+| Límite configurado | 5 | 20 | 5 |
+| Límite esperado | 5 | 5 | 5 |
+| Resultado | APROBADO | FALLIDO | APROBADO |
 
-Se realizaron nuevamente solicitudes HTTP al endpoint `/pedidos/limite` para comprobar que:
+## 7. Conclusiones
 
-- **Desarrollo (dev):** continuó utilizando la versión 2.0 y devolviendo un límite de 5 pedidos.
-- **Pruebas (test):** recuperó la versión 1.0 y devolvió el límite predeterminado de 10 pedidos.
+- Se analizó la imagen Docker mediante Trivy y se identificaron vulnerabilidades en el sistema operativo y las dependencias de Python.
+- Se identificó la vulnerabilidad `CVE-2025-8869` en el paquete `pip` y se estableció como acción recomendada su actualización.
+- Se implementó un script de control operativo que verifica los endpoints, contabiliza errores y calcula la latencia p90.
+- Se comprobó que una configuración incorrecta de `LIMITE_PEDIDOS` provoca el fallo automático del job de GitHub Actions.
+- Se verificó que la aplicación vuelve a superar las validaciones cuando se restaura la configuración esperada.
+- Los tres escenarios utilizaron la misma imagen Docker identificada por digest, sin reconstruirla ni modificarla.
