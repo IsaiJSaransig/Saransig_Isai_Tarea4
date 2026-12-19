@@ -17,6 +17,15 @@ name: Integracion continua Comercial Andina
           - 'true'
         default: 'false'
         required: true
+      escenario_operativo:
+        description: 'Escenario de control operativo'
+        type: choice
+        options:
+          - inicial
+          - problematico
+          - recuperado
+        default: inicial
+        required: true
       publicar_imagen:
         description: "Publicar imagen en GHCR"
         type: boolean
@@ -395,7 +404,111 @@ jobs:
           docker logs portal-ci-override 2>&1 || true
           docker rm -f portal-ci-default portal-ci-override || true
 
-          
+  
+  control_operativo:
+    name: Control operativo - ${{ inputs.escenario_operativo }}
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      packages: read
+
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Preparar Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Autenticarse en GHCR
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" |
+            docker login ghcr.io \
+              -u "$GITHUB_ACTOR" \
+              --password-stdin
+
+      - name: Descargar imagen exacta
+        shell: bash
+        run: |
+          IMAGE='ghcr.io/isaijsaransig/saransig_isai_tarea3@sha256:29ba121e795a332204422f03bed8c42f666ebacaa9974aa81d43dec14ae16b9c'
+          docker pull "$IMAGE"
+
+      - name: Configurar escenario
+        shell: bash
+        env:
+          ESCENARIO: ${{ inputs.escenario_operativo }}
+        run: |
+          case "$ESCENARIO" in
+            inicial|recuperado)
+              LIMITE=5
+              ;;
+            problematico)
+              LIMITE=20
+              ;;
+            *)
+              echo "Escenario no reconocido: $ESCENARIO"
+              exit 1
+              ;;
+          esac
+
+          echo "LIMITE_PEDIDOS=$LIMITE" >> "$GITHUB_ENV"
+
+          echo "Escenario: $ESCENARIO"
+          echo "Límite configurado: $LIMITE"
+
+      - name: Iniciar contenedor
+        shell: bash
+        run: |
+          IMAGE='ghcr.io/isaijsaransig/saransig_isai_tarea3@sha256:29ba121e795a332204422f03bed8c42f666ebacaa9974aa81d43dec14ae16b9c'
+
+          docker run -d \
+            --name portal-operativo \
+            -p 127.0.0.1:8090:8080 \
+            -e LIMITE_PEDIDOS="$LIMITE_PEDIDOS" \
+            "$IMAGE"
+
+      - name: Esperar disponibilidad
+        shell: bash
+        run: |
+          disponible=false
+
+          for intento in {1..20}; do
+            if curl --fail --silent \
+              http://127.0.0.1:8090/salud > /dev/null; then
+              disponible=true
+              break
+            fi
+            sleep 1
+          done
+
+          test "$disponible" = true || {
+            docker logs portal-operativo
+            exit 1
+          }
+
+      - name: Ejecutar control operativo
+        shell: bash
+        run: |
+          python scripts/control_operativo.py \
+            --base-url http://127.0.0.1:8090 \
+            --limite-esperado 5 \
+            --solicitudes 20
+
+      - name: Mostrar logs y limpiar contenedor
+        if: always()
+        shell: bash
+        run: |
+          docker logs portal-operativo 2>&1 || true
+          docker rm -f portal-operativo || true
+    
   publicar_imagen:
     name: Publicar imagen en GHCR
     needs: [comprobar_imagen, preparar_artefacto]
