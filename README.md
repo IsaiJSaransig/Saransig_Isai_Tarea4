@@ -23,7 +23,7 @@ ghcr.io/isaijsaransig/saransig_isai_tarea3:2.0
 **Imagen fijada por digest:**
 
 ```text
-ghcr.io/isaijsaransig/saransig_isai_tarea3@sha256:29ba121e795a332204422f03bed8c42f666ebacaa9974aa81d43dec14ae16b9c
+ghcr.io/isaijsaransig/saransig_isai_tarea3@sha256:9cb5f943b7ab718cc2302f44bfe59ab86ef1991a4b300d61413bf35ed17c1ae6
 ```
 
 El uso del digest garantiza que los tres escenarios se ejecuten sobre exactamente la misma imagen, evitando diferencias derivadas de nuevas publicaciones o modificaciones de la imagen.
